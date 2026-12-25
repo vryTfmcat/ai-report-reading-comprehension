@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="把语文阅读理解的命题结构迁移到真实 AI Agent 执行报告审阅：4 套内置 100 分试卷、原文风险句划线、免 Key 复制提示词动态出题与 Prompt 约束打分（纯静态网页，离线可用）。" />
+  <title>AI Agent 执行报告 · 语文阅读理解</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">语文 2036</div>
+      <div>
+        <h1>AI Agent 执行报告 · 语文阅读理解</h1>
+        <p class="brand-sub">高密度信息提取 · 风险句划线 · 盲区审计 · Prompt 约束写作</p>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" aria-label="主导航">
+      <button class="tab-btn active" data-view="library" id="tabLibrary">内置真题库</button>
+      <button class="tab-btn" data-view="exam" id="tabExam">当前试卷</button>
+      <button class="tab-btn" data-view="generate" id="tabGenerate">粘贴报告出题</button>
+    </nav>
+
+    <div class="topbar-actions">
+      <a class="repo-link" href="https://github.com/vryTfmcat/ai-report-reading-comprehension" target="_blank" rel="noopener noreferrer" title="查看 GitHub 仓库与下载离线版">GitHub / 离线版</a>
+      <button class="status-pill" id="aiStatusBtn" title="点击配置可选直连 API">
+        <span class="status-dot" id="aiStatusDot"></span>
+        <span id="aiStatusText">免 Key 复制模式</span>
+      </button>
+      <button class="btn btn-ghost btn-sm" id="openSettingsBtn">接口设置</button>
+    </div>
+  </header>
+
+  <main class="main-shell">
+    <!-- 视图一：题库 -->
+    <section id="viewLibrary" class="view active">
+      <div class="hero-strip">
+        <div>
+          <h2>选一套真实或仿真 AI 汇报开始审阅</h2>
+          <p>每套总分 100 分：信息核对单选（12）+ 盲区审计多选（8）+ 原文风险句划线（10）+ 批判性审计简答（10）+ Prompt 约束写作（60）。</p>
+        </div>
+        <div class="hero-actions">
+          <label class="btn btn-secondary file-upload-btn">
+            导入试卷 JSON
+            <input type="file" id="importExamJsonFile" accept=".json,application/json" hidden />
+          </label>
+          <button class="btn btn-primary" id="heroGoGenerateBtn">粘贴我的 AI 报告出题</button>
+        </div>
+      </div>
+
+      <div class="section-heading">
+        <h3>内置例题（4 套 · 离线开箱即用）</h3>
+        <span class="muted" id="libraryBridgeHint">客观题与划线题支持纯离线判分</span>
+      </div>
+      <div class="exam-grid" id="builtinGrid"></div>
+
+      <div id="customSection" class="custom-section hidden">
+        <div class="section-heading">
+          <h3>我生成的试卷（保存在当前浏览器）</h3>
+          <span class="muted" id="customCountLabel"></span>
+        </div>
+        <div class="exam-grid" id="customGrid"></div>
+      </div>
+    </section>
+
+    <!-- 视图二：双栏作答 -->
+    <section id="viewExam" class="view">
+      <div class="exam-toolbar">
+        <div class="exam-toolbar-left">
+          <button class="btn btn-ghost btn-sm" id="backToLibraryBtn">← 返回题库</button>
+          <span class="exam-title-chip" id="currentExamTitle"></span>
+          <span class="audit-badge hidden" id="quoteAuditBadge"></span>
+        </div>
+        <div class="exam-toolbar-right">
+          <div class="score-summary" id="scoreSummary">总分 <strong>0</strong> / 100</div>
+          <span class="timer-chip" id="timerChip" title="点击暂停/继续计时">00:00</span>
+          <button class="btn btn-ghost btn-sm" id="exportExamBtn">导出 JSON</button>
+          <button class="btn btn-ghost btn-sm" id="resetExamBtn">重做本卷</button>
+        </div>
+      </div>
+
+      <div class="split-workspace">
+        <!-- 左栏：阅读材料 -->
+        <aside class="pane pane-left">
+          <div class="pane-header">
+            <div>
+              <h3>阅读材料 · AI 执行报告原文</h3>
+              <p class="muted small" id="examSourceNote"></p>
+            </div>
+            <span class="meta-tag" id="examMetaDuration"></span>
+          </div>
+
+          <details class="original-task-box" id="originalTaskBox">
+            <summary>查看原始需求 / 任务约束（对照审阅更易揪出越界与漏做）</summary>
+            <pre id="originalTaskContent"></pre>
+          </details>
+
+          <div class="reading-tip">
+            点击原文中 <span class="legend-risk">带虚线下划线的句子</span> 可直接勾选「风险句划线题」；点击右侧解析里的「定位证据」可自动滚动并高亮对应句段。
+          </div>
+
+          <article class="report-body" id="reportBody"></article>
+        </aside>
+
+        <!-- 右栏：答题区 -->
+        <section class="pane pane-right" id="questionsPane">
+          <!-- 一、单选 -->
+          <div class="q-section">
+            <div class="q-section-head">
+              <h4>一、信息核对单选（12 分）</h4>
+              <span class="q-section-score" id="singleScoreLabel">未判分</span>
+            </div>
+            <div id="singleList"></div>
+          </div>
+
+          <!-- 二、多选 -->
+          <div class="q-section">
+            <div class="q-section-head">
+              <h4>二、盲区审计多选（8 分）</h4>
+              <span class="q-section-score" id="multiScoreLabel">未判分</span>
+            </div>
+            <div id="multiList"></div>
+          </div>
+
+          <!-- 三、风险句划线 -->
+          <div class="q-section">
+            <div class="q-section-head">
+              <h4>三、原文风险句划线（10 分）</h4>
+              <span class="q-section-score" id="riskScoreLabel">未判分</span>
+            </div>
+            <p class="q-prompt" id="riskPrompt"></p>
+            <div class="risk-picker-meta">
+              <span>已选：<strong id="riskSelectedCount">0</strong> 处（建议选 3 处）</span>
+              <button class="btn btn-ghost btn-xs" id="clearRisksBtn">清空勾选</button>
+            </div>
+            <div id="riskList" class="risk-list"></div>
+          </div>
+
+          <div class="objective-submit-bar">
+            <button class="btn btn-primary" id="submitObjectiveBtn">提交客观题判分（30 分）</button>
+            <span class="muted small" id="objectiveStatusText">提交后显示解析、陷阱类型与原文证据定位</span>
+          </div>
+
+          <!-- 四、简答 -->
+          <div class="q-section">
+            <div class="q-section-head">
+              <h4>四、批判性审计简答（10 分）</h4>
+              <span class="q-section-score" id="shortScoreLabel">未评分</span>
+            </div>
+            <p class="q-prompt" id="shortPrompt"></p>
+            <textarea
+              id="shortAnswerInput"
+              class="answer-textarea"
+              rows="5"
+              placeholder="列出最需二次核验的盲区、事实/推测混淆或越界行为，并说明理由…"
+            ></textarea>
+            <div class="action-row">
+              <button class="btn btn-primary" id="copyShortGradePromptBtn">复制批改提示词（免 Key）</button>
+              <button class="btn btn-secondary" id="gradeShortBtn">直连 AI 自动批改</button>
+              <button class="btn btn-ghost" id="toggleShortRefBtn">展开离线自评与参考答案</button>
+              <span class="muted small" id="shortActionMsg"></span>
+            </div>
+            <div id="shortPastePanel" class="paste-relay-box hidden">
+              <div class="paste-relay-head">
+                <strong>免 Key 批改：把复制的提示词发给任意 AI，再把返回的 JSON 贴到下面</strong>
+                <button class="btn btn-ghost btn-xs" type="button" id="closeShortPasteBtn">收起</button>
+              </div>
+              <details class="mini-preview">
+                <summary>查看 / 手动全选复制批改提示词</summary>
+                <textarea id="shortPromptPreview" rows="5" readonly></textarea>
+              </details>
+              <textarea id="shortJsonInput" class="answer-textarea" rows="4" placeholder="粘贴 AI 返回的评分 JSON（可含 ```json 代码块或前后说明文字）…"></textarea>
+              <div class="action-row">
+                <button class="btn btn-primary btn-sm" type="button" id="parseShortGradeBtn">解析并渲染评分</button>
+                <span class="muted small" id="shortParseMsg"></span>
+              </div>
+            </div>
+            <div id="shortFeedbackBox" class="feedback-box hidden"></div>
+            <div id="shortRefBox" class="ref-box hidden"></div>
+          </div>
+
+          <!-- 五、Prompt 写作 -->
+          <div class="q-section">
+            <div class="q-section-head">
+              <h4>五、写作：Prompt 约束指令（60 分）</h4>
+              <span class="q-section-score" id="promptScoreLabel">未评分</span>
+            </div>
+            <p class="q-prompt" id="promptWritingPrompt"></p>
+            <div class="char-meta">
+              <span>字数统计：<strong id="promptCharCount">0</strong> / <span id="promptMaxChars">200</span> 字</span>
+              <span class="muted small" id="promptCharWarn"></span>
+            </div>
+            <textarea
+              id="promptWritingInput"
+              class="answer-textarea"
+              rows="6"
+              placeholder="写一段可执行、无歧义、能堵住 Agent 偷懒与自证退路的约束指令…"
+            ></textarea>
+            <div class="action-row">
+              <button class="btn btn-primary" id="copyPromptGradeBtn">复制批改提示词（免 Key）</button>
+              <button class="btn btn-secondary" id="gradePromptBtn">直连 AI 批改 + 挑刺</button>
+              <button class="btn btn-ghost" id="togglePromptRefBtn">展开离线量表与高分范例</button>
+              <span class="muted small" id="promptActionMsg"></span>
+            </div>
+            <div id="promptPastePanel" class="paste-relay-box hidden">
+              <div class="paste-relay-head">
+                <strong>免 Key 批改：把复制的提示词发给任意 AI，再把返回的 JSON 贴到下面</strong>
+                <button class="btn btn-ghost btn-xs" type="button" id="closePromptPasteBtn">收起</button>
+              </div>
+              <details class="mini-preview">
+                <summary>查看 / 手动全选复制批改提示词</summary>
+                <textarea id="promptGradePreview" rows="5" readonly></textarea>
+              </details>
+              <textarea id="promptJsonInput" class="answer-textarea" rows="4" placeholder="粘贴 AI 返回的评分 JSON（含偷懒 Agent 钻空子演示，可带 ```json 围栏）…"></textarea>
+              <div class="action-row">
+                <button class="btn btn-primary btn-sm" type="button" id="parsePromptGradeBtn">解析并渲染评分</button>
+                <span class="muted small" id="promptParseMsg"></span>
+              </div>
+            </div>
+            <div id="promptFeedbackBox" class="feedback-box hidden"></div>
+            <div id="promptRefBox" class="ref-box hidden"></div>
+          </div>
+
+          <!-- 汇总 -->
+          <div class="final-score-card" id="finalScoreCard">
+            <div class="final-score-main">
+              <span class="final-label">本卷综合得分</span>
+              <span class="final-num" id="finalTotalNum">0</span>
+              <span class="final-max">/ 100</span>
+            </div>
+            <div class="final-breakdown" id="finalBreakdown"></div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- 视图三：粘贴报告出题 -->
+    <section id="viewGenerate" class="view">
+      <div class="gen-card">
+        <div class="gen-head">
+          <div>
+            <h2>粘贴你的 AI 执行报告，一键生成 100 分阅读理解卷</h2>
+            <p class="muted">生成后自动运行「原文证据核验器」，检查模型截取的每条证据是否真实存在于原文中。</p>
+          </div>
+          <label class="btn btn-secondary btn-sm file-upload-btn">
+            导入 .md / .txt
+            <input type="file" id="importReportFile" accept=".md,.txt,.markdown,text/plain" hidden />
+          </label>
+        </div>
+
+        <div id="genModeNotice" class="notice-banner hidden"></div>
+
+        <div class="form-group">
+          <label for="genOriginalTask">原始需求 / 任务指令（选填，但强烈建议填写）</label>
+          <textarea
+            id="genOriginalTask"
+            rows="4"
+            placeholder="贴上你当时给 Agent 的指令或关键红线（例如：不得改某文件、必须保留测试、仅限只读排查）。补上后能出“是否偏题/越界”的高阶审计题。"
+          ></textarea>
+        </div>
+
+        <div class="form-group">
+          <label for="genReportText">AI Agent 执行报告原文（必填，至少 80 字）</label>
+          <textarea
+            id="genReportText"
+            rows="12"
+            placeholder="在这里粘贴任意一段真实 AI 执行报告、PR 总结、排查汇报或长回复…"
+          ></textarea>
+          <div class="char-meta">
+            <span>当前字数：<strong id="genReportCharCount">0</strong> 字</span>
+            <button class="btn btn-ghost btn-xs" id="fillDemoReportBtn">填入一段示范短报告</button>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="genFocusMode">出题侧重</label>
+            <select id="genFocusMode">
+              <option value="balanced">综合平衡（信息核对 + 风险审计 + Prompt 约束）</option>
+              <option value="hallucination">严抓幻觉与过度自信（事实 vs 推测、自证测试、样本不足）</option>
+              <option value="scope">严抓越界与漏做（对比原始需求、未授权改动、遗漏验收项）</option>
+              <option value="prompt">强化 Prompt 约束训练（从报告缺陷倒推防偷懒指令）</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="relay-card">
+          <div class="relay-step">
+            <div class="relay-step-head">
+              <span class="step-num">1</span>
+              <div>
+                <h4>免 Key 玩法（推荐）：复制出题提示词发给你的 AI</h4>
+                <p class="muted small">适配 ChatGPT / DeepSeek / Claude / Kimi / 豆包 / Gemini，无需填 API Key，也不离开浏览器。</p>
+              </div>
+            </div>
+            <div class="action-row">
+              <button class="btn btn-primary" id="copyGenPromptBtn">一键复制出题提示词</button>
+              <span class="muted small" id="copyGenPromptMsg"></span>
+            </div>
+            <details class="mini-preview" id="genPromptPreviewDetails">
+              <summary>查看 / 手动全选复制完整提示词（剪贴板不可用时点这里）</summary>
+              <textarea id="genPromptPreview" rows="7" readonly placeholder="填入报告后点击上方按钮，这里会自动生成完整提示词…"></textarea>
+            </details>
+          </div>
+
+          <div class="relay-divider"></div>
+
+          <div class="relay-step">
+            <div class="relay-step-head">
+              <span class="step-num">2</span>
+              <div>
+                <h4>把 AI 返回的试卷 JSON 贴进来渲染</h4>
+                <p class="muted small">自动剥离 ```json 围栏与前后闲聊文字，并核验每条引用是否真实存在于上方报告原文中。</p>
+              </div>
+            </div>
+            <textarea
+              id="genResultJson"
+              rows="7"
+              placeholder="把 AI 回复的整段内容（包含 { ... } JSON）直接粘贴到这里…"
+            ></textarea>
+            <div class="action-row">
+              <button class="btn btn-primary" id="renderPastedExamBtn">解析并渲染成试卷</button>
+              <span class="muted small" id="renderPastedMsg"></span>
+            </div>
+          </div>
+        </div>
+
+        <details class="direct-ai-box" id="directAiBox">
+          <summary>进阶：已配置 BYOK API 或本地 CodeBuddy 桥接？点此直连自动生成</summary>
+          <p class="muted small" style="margin:6px 0 8px;">使用本机 <code>启动服务.bat</code>（CodeBuddy）或在右上角「接口设置」填入 OpenAI 兼容 API Key 后，可跳过手动复制粘贴。</p>
+          <div class="action-row">
+            <button class="btn btn-secondary" id="generateExamBtn">直连当前接口自动生成</button>
+            <button class="btn btn-ghost hidden" id="cancelGenerateBtn">停止等待</button>
+            <span class="muted small" id="genStatusText"></span>
+          </div>
+        </details>
+        <div id="genErrorBox" class="error-box hidden"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 设置弹窗 -->
+  <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal-panel">
+      <div class="modal-head">
+        <h3 id="settingsTitle">AI 接口设置</h3>
+        <button class="btn btn-ghost btn-sm" id="closeSettingsBtn">关闭</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="mode-option-group">
+          <label class="mode-card">
+            <input type="radio" name="aiMode" value="auto" />
+            <div>
+              <strong>自动（推荐）</strong>
+              <p class="muted small">网页版与直接双击 <code>index.html</code> 默认走「免 Key 复制模式」；本地运行 <code>启动服务.bat</code> 时自动连接本机 CodeBuddy。</p>
+            </div>
+          </label>
+
+          <label class="mode-card">
+            <input type="radio" name="aiMode" value="offline" />
+            <div>
+              <strong>仅免 Key 复制 / 纯离线模式</strong>
+              <p class="muted small">不发出任何 API 请求：内置 4 卷直接做，动态出题与主观批改通过复制提示词给你的 AI 完成。</p>
+            </div>
+          </label>
+
+          <label class="mode-card">
+            <input type="radio" name="aiMode" value="openai" />
+            <div>
+              <strong>自定义 OpenAI 兼容 API（BYOK，可选）</strong>
+              <p class="muted small">支持 Gemini / DeepSeek / OpenAI / 本地 Ollama 等。Key 仅存当前浏览器 <code>localStorage</code>。</p>
+            </div>
+          </label>
+
+          <label class="mode-card">
+            <input type="radio" name="aiMode" value="codebuddy" />
+            <div>
+              <strong>本机 CodeBuddy CLI 桥接（仅本地）</strong>
+              <p class="muted small" id="cbDetectInfo">下载离线包后运行 <code>启动服务.bat</code> 并访问 <code>http://127.0.0.1:4318</code> 使用，免填 API Key。</p>
+            </div>
+          </label>
+        </div>
+
+        <div id="cbConfigBox" class="config-subbox">
+          <div class="form-group">
+            <label for="cbModelSelect">CodeBuddy 模型</label>
+            <select id="cbModelSelect">
+              <option value="deepseek-v4-pro">deepseek-v4-pro（质量稳，推荐出题/批改）</option>
+              <option value="deepseek-v4.1-flash">deepseek-v4.1-flash（快）</option>
+              <option value="hy4.1-flash">hy4.1-flash（极速）</option>
+              <option value="hy4std">hy4std</option>
+              <option value="qwen4-max">qwen4-max</option>
+              <option value="glm-5.4">glm-5.4</option>
+              <option value="kimi-k3.2-flash">kimi-k3.2-flash</option>
+              <option value="minimax-m4">minimax-m4</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="openaiConfigBox" class="config-subbox hidden">
+          <div class="form-group">
+            <label for="openaiBaseUrl">Base URL（可填至 /v1 或完整 /chat/completions）</label>
+            <input type="text" id="openaiBaseUrl" placeholder="https://api.deepseek.com/v1" />
+          </div>
+          <div class="form-group">
+            <label for="openaiModel">Model 名称</label>
+            <input type="text" id="openaiModel" placeholder="deepseek-chat" />
+          </div>
+          <div class="form-group">
+            <label for="openaiApiKey">API Key（仅存本机浏览器 localStorage）</label>
+            <div class="input-with-btn">
+              <input type="password" id="openaiApiKey" placeholder="sk-..." autocomplete="off" />
+              <button class="btn btn-ghost btn-sm" id="clearApiKeyBtn" type="button">清除 Key</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="action-row">
+          <button class="btn btn-secondary" id="testConnectionBtn">测试连通性</button>
+          <span class="muted small" id="testConnectionMsg"></span>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button class="btn btn-primary" id="saveSettingsBtn">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
+  <script src="examples.js"></script>
+  <script src="prompts.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
