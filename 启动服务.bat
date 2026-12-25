@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-setlocal EnableExtensions EnableDelayedExpansion
+setlocal EnableExtensions
 
 cd /d "%~dp0"
 
@@ -24,16 +24,19 @@ if not defined NODE_EXE (
 )
 
 if not defined NODE_EXE (
-  echo [错误] 未找到 node.exe，请先安装 Node.js 或检查 WorkBuddy / CodeBuddy 目录。
-  echo 提示：也可以直接双击打开 index.html 使用纯离线内置试卷模式。
+  echo [ERROR] node.exe not found. Please install Node.js or open index.html directly.
   pause
   exit /b 1
 )
 
 if not defined PORT set "PORT=4318"
-echo 正在使用 Node: "%NODE_EXE%"
-echo 即将打开 http://127.0.0.1:%PORT% ...
+echo [INFO] Node: "%NODE_EXE%"
+echo [INFO] Starting local bridge at http://127.0.0.1:%PORT% ...
 
-start /b cmd /c "timeout /t 1 /nobreak >nul & start "" http://127.0.0.1:%PORT%"
-"%NODE_EXE%" "%~dp0server.js"
-pause
+"%NODE_EXE%" "%~dp0server.js" --open
+set "EXIT_CODE=%ERRORLEVEL%"
+if not "%EXIT_CODE%"=="0" (
+  echo [ERROR] Server exited with code %EXIT_CODE%.
+  pause
+)
+exit /b %EXIT_CODE%

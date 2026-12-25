@@ -482,12 +482,40 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
+function openBrowser(url) {
+  try {
+    if (process.platform === 'win32') {
+      const child = spawn('cmd.exe', ['/c', 'start', '', url], {
+        stdio: 'ignore',
+        detached: true,
+        windowsHide: true
+      });
+      child.on('error', () => {});
+      child.unref();
+    } else if (process.platform === 'darwin') {
+      const child = spawn('open', [url], { stdio: 'ignore', detached: true });
+      child.on('error', () => {});
+      child.unref();
+    } else {
+      const child = spawn('xdg-open', [url], { stdio: 'ignore', detached: true });
+      child.on('error', () => {});
+      child.unref();
+    }
+  } catch {
+    // Browser launch is best-effort
+  }
+}
+
 server.listen(PORT, HOST, () => {
   const discovered = discoverCodeBuddy();
+  const url = `http://${HOST}:${PORT}`;
   console.log('====================================================');
   console.log('  AI Agent 执行报告 · 语文阅读理解（本地桥接服务）');
-  console.log(`  访问地址: http://${HOST}:${PORT}`);
+  console.log(`  访问地址: ${url}`);
   console.log(`  CodeBuddy: ${discovered ? `已发现 (${discovered.label})` : '未发现，仅静态/BYOK 可用'}`);
   console.log('  按 Ctrl+C 停止服务');
   console.log('====================================================');
+  if (process.argv.includes('--open') && !process.env.NO_OPEN) {
+    openBrowser(url);
+  }
 });
