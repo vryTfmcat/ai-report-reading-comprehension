@@ -388,14 +388,23 @@
           <div class="form-group">
             <label for="cbModelSelect">CodeBuddy 模型</label>
             <select id="cbModelSelect">
-              <option value="deepseek-v4-pro">deepseek-v4-pro（质量稳，推荐出题/批改）</option>
-              <option value="deepseek-v4.1-flash">deepseek-v4.1-flash（快）</option>
+              <option value="deepseek-v4.1-flash">deepseek-v4.1-flash（推荐，快且不易截断）</option>
+              <option value="deepseek-v4-pro">deepseek-v4-pro（深度思考，较慢）</option>
               <option value="hy4.1-flash">hy4.1-flash（极速）</option>
-              <option value="hy4std">hy4std</option>
               <option value="qwen4-max">qwen4-max</option>
               <option value="glm-5.4">glm-5.4</option>
               <option value="kimi-k3.2-flash">kimi-k3.2-flash</option>
               <option value="minimax-m4">minimax-m4</option>
+              <option value="hy4std">hy4std</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="cbEffortSelect">思考深度（--effort）</label>
+            <select id="cbEffortSelect">
+              <option value="low">low（低 · 推荐，防超长截断）</option>
+              <option value="minimal">minimal（极简 · 最快）</option>
+              <option value="medium">medium（中等）</option>
+              <option value="high">high（高 · 消耗较多 token，易慢或截断）</option>
             </select>
           </div>
         </div>

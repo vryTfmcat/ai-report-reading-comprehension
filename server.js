@@ -12,18 +12,20 @@ const ROOT_DIR = __dirname;
 const MAX_BODY_BYTES = 512 * 1024;
 const DEFAULT_TIMEOUT_MS = 120000;
 const MIN_TIMEOUT_MS = 5000;
-const MAX_TIMEOUT_MS = 180000;
+const MAX_TIMEOUT_MS = 240000;
 
-const DEFAULT_MODEL = 'deepseek-v4-pro';
+const DEFAULT_MODEL = 'deepseek-v4.1-flash';
+const DEFAULT_EFFORT = 'low';
+const ALLOWED_EFFORTS = new Set(['minimal', 'low', 'medium', 'high']);
 const AVAILABLE_MODELS = [
-  'deepseek-v4-pro',
   'deepseek-v4.1-flash',
+  'deepseek-v4-pro',
   'hy4.1-flash',
-  'hy4std',
   'qwen4-max',
   'glm-5.4',
   'kimi-k3.2-flash',
-  'minimax-m4'
+  'minimax-m4',
+  'hy4std'
 ];
 
 const STATIC_WHITELIST = new Map([
@@ -207,6 +209,9 @@ function parseCodeBuddyOutput(stdout) {
     let lastResult = null;
     let lastAssistant = null;
     let observedModel = null;
+    let finishReason = null;
+    let completionTokens = null;
+    let reasoningTokens = null;
 
     for (const item of parsed) {
       if (!item || typeof item !== 'object') continue;
@@ -214,7 +219,18 @@ function parseCodeBuddyOutput(stdout) {
         observedModel = item.providerData.model;
       }
       if (item.type === 'result') lastResult = item;
-      if (item.role === 'assistant') lastAssistant = item;
+      if (item.role === 'assistant') {
+        lastAssistant = item;
+        const ru = item.providerData && item.providerData.rawUsage;
+        if (ru && typeof ru === 'object') {
+          if (typeof ru.completion_tokens === 'number') completionTokens = ru.completion_tokens;
+          if (typeof ru.completion_thinking_tokens === 'number') reasoningTokens = ru.completion_thinking_tokens;
+          if (Array.isArray(ru.model_calls) && ru.model_calls.length > 0) {
+            const mc = ru.model_calls[ru.model_calls.length - 1];
+            if (mc && typeof mc.finish_reason === 'string') finishReason = mc.finish_reason;
+          }
+        }
+      }
     }
 
     if (lastResult) {
@@ -236,13 +252,25 @@ function parseCodeBuddyOutput(stdout) {
         content: resultText,
         model: observedModel,
         durationMs: typeof lastResult.duration_ms === 'number' ? lastResult.duration_ms : null,
-        usage: lastResult.usage || null
+        usage: lastResult.usage || null,
+        finishReason,
+        completionTokens,
+        reasoningTokens
       };
     }
 
     const assistantText = extractTextFromAssistantItem(lastAssistant);
     if (assistantText) {
-      return { ok: true, content: assistantText, model: observedModel, durationMs: null, usage: null };
+      return {
+        ok: true,
+        content: assistantText,
+        model: observedModel,
+        durationMs: null,
+        usage: null,
+        finishReason,
+        completionTokens,
+        reasoningTokens
+      };
     }
     return { ok: false, error: '未能从 CodeBuddy JSON 数组中提取助手回复' };
   }
@@ -273,7 +301,7 @@ function parseCodeBuddyOutput(stdout) {
   return { ok: true, content: trimmed, model: null, durationMs: null, usage: null };
 }
 
-function runCodeBuddy({ systemPrompt, userPrompt, model, timeoutMs }) {
+function runCodeBuddy({ systemPrompt, userPrompt, model, effort, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const discovered = discoverCodeBuddy();
     if (!discovered) {
@@ -304,6 +332,10 @@ function runCodeBuddy({ systemPrompt, userPrompt, model, timeoutMs }) {
     if (chosenModel && !chosenModel.startsWith('-') && /^[A-Za-z0-9._-]+$/.test(chosenModel)) {
       args.push('--model', chosenModel);
     }
+
+    const rawEffort = effort && typeof effort === 'string' ? effort.trim().toLowerCase() : DEFAULT_EFFORT;
+    const chosenEffort = ALLOWED_EFFORTS.has(rawEffort) ? rawEffort : DEFAULT_EFFORT;
+    args.push('--effort', chosenEffort);
 
     const startedAt = Date.now();
     const child = spawn(cmd, args, {
@@ -365,11 +397,28 @@ function runCodeBuddy({ systemPrompt, userPrompt, model, timeoutMs }) {
         return;
       }
 
+      if (parsed.finishReason === 'length') {
+        const comp = parsed.completionTokens != null ? parsed.completionTokens : '未知';
+        const reas = parsed.reasoningTokens != null ? parsed.reasoningTokens : '未知';
+        reject(
+          Object.assign(
+            new Error(
+              `模型输出达到长度上限被截断（本次消耗 ${comp} tokens，其中思考 ${reas} tokens）。请在「接口设置」将模型切换为 deepseek-v4.1-flash / hy4.1-flash，或把思考深度调为 minimal / low 后重试。`
+            ),
+            { statusCode: 502 }
+          )
+        );
+        return;
+      }
+
       resolve({
         ok: true,
         content: parsed.content,
         model: parsed.model || chosenModel || DEFAULT_MODEL,
         durationMs: parsed.durationMs || Date.now() - startedAt,
+        finishReason: parsed.finishReason || null,
+        completionTokens: parsed.completionTokens != null ? parsed.completionTokens : null,
+        reasoningTokens: parsed.reasoningTokens != null ? parsed.reasoningTokens : null,
         usage: parsed.usage || null
       });
     });
@@ -431,6 +480,8 @@ const server = http.createServer(async (req, res) => {
       codebuddyBin: discovered ? discovered.label : null,
       nodeRuntime: discovered && discovered.nodeExe ? path.basename(discovered.nodeExe) : path.basename(process.execPath),
       defaultModel: DEFAULT_MODEL,
+      defaultEffort: DEFAULT_EFFORT,
+      efforts: Array.from(ALLOWED_EFFORTS),
       models: AVAILABLE_MODELS
     });
     return;
@@ -455,6 +506,7 @@ const server = http.createServer(async (req, res) => {
         systemPrompt,
         userPrompt,
         model: body.model,
+        effort: body.effort,
         timeoutMs
       });
       sendJson(res, 200, result);

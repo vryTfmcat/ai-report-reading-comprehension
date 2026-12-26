@@ -9,10 +9,17 @@
 
   const DEFAULT_SETTINGS = {
     mode: 'auto', // 'auto' | 'codebuddy' | 'openai' | 'offline'
-    codebuddyModel: 'deepseek-v4-pro',
+    codebuddyModel: 'deepseek-v4.1-flash',
+    codebuddyEffort: 'low',
     openaiBaseUrl: 'https://api.deepseek.com/v1',
     openaiApiKey: '',
     openaiModel: 'deepseek-chat'
+  };
+
+  const CB_MODEL_LABELS = {
+    'deepseek-v4.1-flash': 'deepseek-v4.1-flash（推荐，快且不易截断）',
+    'deepseek-v4-pro': 'deepseek-v4-pro（深度思考，较慢）',
+    'hy4.1-flash': 'hy4.1-flash（极速）'
   };
 
   const state = {
@@ -24,7 +31,8 @@
     bridge: {
       checked: false,
       available: false,
-      defaultModel: 'deepseek-v4-pro',
+      defaultModel: 'deepseek-v4.1-flash',
+      defaultEffort: 'low',
       models: []
     },
     timerHandle: null,
@@ -242,13 +250,14 @@
       state.bridge.checked = true;
       state.bridge.available = Boolean(data && data.codebuddyAvailable);
       if (data.defaultModel) state.bridge.defaultModel = data.defaultModel;
+      if (data.defaultEffort) state.bridge.defaultEffort = data.defaultEffort;
       if (Array.isArray(data.models) && data.models.length > 0) {
         state.bridge.models = data.models;
         const sel = el('cbModelSelect');
         if (sel) {
           const prev = state.settings.codebuddyModel || data.defaultModel;
           sel.innerHTML = data.models
-            .map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`)
+            .map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(CB_MODEL_LABELS[m] || m)}</option>`)
             .join('');
           sel.value = data.models.includes(prev) ? prev : data.models[0];
         }
@@ -285,11 +294,12 @@
       if (!state.bridge.available) {
         throw new Error('本机 CodeBuddy 桥接服务不可达。请确认已运行 启动服务.bat 并通过 http://127.0.0.1:4318 访问。');
       }
-      const model = state.settings.codebuddyModel || state.bridge.defaultModel || 'deepseek-v4-pro';
+      const model = state.settings.codebuddyModel || state.bridge.defaultModel || 'deepseek-v4.1-flash';
+      const effort = state.settings.codebuddyEffort || state.bridge.defaultEffort || 'low';
       const resp = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ systemPrompt, userPrompt, model, timeoutMs }),
+        body: JSON.stringify({ systemPrompt, userPrompt, model, effort, timeoutMs }),
         signal
       });
       const data = await resp.json().catch(() => ({}));
@@ -1383,7 +1393,7 @@
       const resp = await callAiModel({
         systemPrompt,
         userPrompt,
-        timeoutMs: 150000,
+        timeoutMs: 180000,
         signal: state.genAbortController.signal
       });
       const parsed = Prompts.extractJsonObject(resp.content);
@@ -1409,7 +1419,8 @@
     document.querySelectorAll('input[name="aiMode"]').forEach((r) => {
       r.checked = r.value === (s.mode || 'auto');
     });
-    el('cbModelSelect').value = s.codebuddyModel || state.bridge.defaultModel || 'deepseek-v4-pro';
+    el('cbModelSelect').value = s.codebuddyModel || state.bridge.defaultModel || 'deepseek-v4.1-flash';
+    el('cbEffortSelect').value = s.codebuddyEffort || state.bridge.defaultEffort || 'low';
     el('openaiBaseUrl').value = s.openaiBaseUrl || '';
     el('openaiModel').value = s.openaiModel || '';
     el('openaiApiKey').value = s.openaiApiKey || '';
@@ -1430,6 +1441,7 @@
     state.settings = {
       mode: checked ? checked.value : 'auto',
       codebuddyModel: el('cbModelSelect').value,
+      codebuddyEffort: el('cbEffortSelect').value,
       openaiBaseUrl: el('openaiBaseUrl').value.trim(),
       openaiModel: el('openaiModel').value.trim(),
       openaiApiKey: el('openaiApiKey').value.trim()
@@ -1446,6 +1458,7 @@
     state.settings = {
       mode: checked ? checked.value : 'auto',
       codebuddyModel: el('cbModelSelect').value,
+      codebuddyEffort: el('cbEffortSelect').value,
       openaiBaseUrl: el('openaiBaseUrl').value.trim(),
       openaiModel: el('openaiModel').value.trim(),
       openaiApiKey: el('openaiApiKey').value.trim()

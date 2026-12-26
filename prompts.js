@@ -67,7 +67,9 @@
       }
     }
 
-    throw new Error(`JSON 对象括号未闭合，可能输出被截断。原文预览：${text.slice(0, 160)}`);
+    throw new Error(
+      `JSON 对象括号未闭合，可能输出被截断（总长 ${text.length} 字符）。开头：${text.slice(0, 80)} … 结尾：${text.slice(-120)}`
+    );
   }
 
   function normalizeWs(s) {
@@ -134,7 +136,8 @@
       '2. 每道客观题的 `evidenceQuote` 和 `riskHighlight.candidates[].quote` 必须是从输入报告原文中【原样逐字截取】的 10~65 字连续子串，绝对禁止改写、拼接、增删标点或加省略号！',
       '3. 干扰项要模拟人类审阅 AI 报告时最容易踩的坑（把未做当已完成、把局部覆盖当全局、忽略前置约束、把自写测试自证当独立验收、混淆事实与推测），不要出无脑改字题。',
       '4. 题型分值固定总计 100 分：singleChoices 3 题×4 分=12 分；multiChoices 1 题×8 分=8 分；riskHighlight 10 分（共 6 条候选句，其中恰好 3 条 isRisk=true、3 条 isRisk=false，且 6 条 quote 互不重叠）；shortAnswer 10 分（3~4 条采分点，分值之和=10）；promptWriting 60 分（4 个评分维度，每维 15 分，总计 60 分）。',
-      '5. `originalTask` 若为空，请基于报告合理提炼一句背景；不要编造报告中不存在的外部事实。'
+      '5. `originalTask` 若为空，请基于报告合理提炼一句背景；不要编造报告中不存在的外部事实。',
+      '6. 保持字段精炼：每条 explanation、reason、criteria 控制在 15~45 字，referenceAnswer 控制在 120 字以内，避免冗长复述导致输出超长截断；输出合法紧凑 JSON。'
     ].join('\n');
 
     const userPrompt = [
