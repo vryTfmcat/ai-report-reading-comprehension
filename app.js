@@ -84,13 +84,64 @@
   }
 
   function renderInlineMd(escapedText) {
-    return escapedText
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    let s = String(escapedText || '');
+    const codeTokens = [];
+
+    // 1. 先保护行内代码，避免内部字符被粗体/斜体/链接误解析
+    s = s.replace(/`([^`\n]+)`/g, (_, codeBody) => {
+      const tok = `@@ICODE_${codeTokens.length}@@`;
+      codeTokens.push(`<code>${codeBody}</code>`);
+      return tok;
+    });
+
+    // 2. 渲染 Markdown 链接 [label](url)（防 XSS：仅放行 http/https/file 展示）
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, rawUrl) => {
+      const decodedUrl = rawUrl.replace(/&amp;/g, '&').trim();
+      const lowerUrl = decodedUrl.toLowerCase();
+      if (lowerUrl.startsWith('file://')) {
+        const isMd = /\.(md|markdown)(?:$|[?#])/i.test(decodedUrl);
+        const iconHtml = isMd
+          ? '<span class="md-file-icon md-icon-md" aria-hidden="true">M↓</span>'
+          : '<span class="md-file-icon" aria-hidden="true">📄</span>';
+        return `<span class="md-file-chip" title="${escapeHtml(decodedUrl)}">${iconHtml}<span class="md-file-name">${label}</span></span>`;
+      }
+      if (lowerUrl.startsWith('https://') || lowerUrl.startsWith('http://')) {
+        return `<a class="md-link" href="${escapeHtml(decodedUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+      }
+      return label;
+    });
+
+    // 3. 行内粗体 / 删除线 / 斜体
+    s = s
+      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
+      .replace(/(^|[^*\w])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?!\*)/g, '$1<em>$2</em>');
+
+    // 4. 还原行内代码
+    codeTokens.forEach((html, i) => {
+      s = s.split(`@@ICODE_${i}@@`).join(html);
+    });
+    return s;
+  }
+
+  function renderMdText(rawText) {
+    return renderInlineMd(escapeHtml(rawText));
   }
 
   function stripMdMarkers(s) {
-    return String(s || '').replace(/`/g, '').replace(/\*\*/g, '').trim();
+    return String(s || '')
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$1')
+      .replace(/`/g, '')
+      .replace(/\*\*/g, '')
+      .replace(/~~/g, '')
+      .trim();
+  }
+
+  function normalizeCompareText(s) {
+    return stripMdMarkers(s)
+      .replace(/\|/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
   function showToast(msg, ms = 2600) {
@@ -537,103 +588,256 @@
     }
   }
 
-  /* ================= 报告安全渲染与高亮 ================= */
+  /* ================= 报告安全渲染与高亮（GFM-lite） ================= */
+  function isTableSeparatorLine(line) {
+    return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
+  }
+
+  function splitTableRow(line) {
+    let s = String(line || '').trim();
+    if (s.startsWith('|')) s = s.slice(1);
+    if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+    const cells = [];
+    let cur = '';
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === '\\' && i + 1 < s.length && s[i + 1] === '|') {
+        cur += '|';
+        i++;
+      } else if (ch === '|') {
+        cells.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    cells.push(cur.trim());
+    return cells;
+  }
+
+  function parseTableAlignments(sepLine) {
+    return splitTableRow(sepLine).map((cell) => {
+      const c = cell.trim();
+      const left = c.startsWith(':');
+      const right = c.endsWith(':');
+      if (left && right) return 'center';
+      if (right) return 'right';
+      return 'left';
+    });
+  }
+
+  function riskStateClass(cand, prog, selectedSet) {
+    if (prog.objectiveSubmitted) {
+      const picked = selectedSet.has(cand.id);
+      if (picked && cand.isRisk) return 'hit';
+      if (!picked && cand.isRisk) return 'missed';
+      if (picked && !cand.isRisk) return 'false-pos';
+      return '';
+    }
+    return selectedSet.has(cand.id) ? 'selected' : '';
+  }
+
+  function riskTitleTip(cand, prog) {
+    return prog.objectiveSubmitted
+      ? `${cand.label || ''}：${cand.reason || ''}`
+      : '点击勾选/取消风险句';
+  }
+
   function buildReportHtml(exam, prog) {
     const candidates = ((exam.riskHighlight && exam.riskHighlight.candidates) || []).map((c, idx) => ({
       ...c,
       _token: `@@RISK_TOK_${idx}_${Math.abs(hashStr(c.id || c.quote))}@@`
     }));
 
-    // 先替换最长引文，防止短句截断长句
+    // 先替换最长引文，防止短句截断长句；跨行或跨表格列的引文延后挂到 <tr>
     const sorted = [...candidates].sort((a, b) => (b.quote || '').length - (a.quote || '').length);
     let raw = String(exam.reportText || '');
     const tokenMap = new Map();
+    const deferredRowRisks = [];
 
     sorted.forEach((c) => {
       if (!c.quote) return;
       const idx = raw.indexOf(c.quote);
-      if (idx !== -1) {
-        raw = raw.slice(0, idx) + c._token + raw.slice(idx + c.quote.length);
-        tokenMap.set(c._token, c);
+      if (idx === -1) return;
+
+      const lineStart = raw.lastIndexOf('\n', idx - 1) + 1;
+      const nextNl = raw.indexOf('\n', idx);
+      const lineEnd = nextNl === -1 ? raw.length : nextNl;
+      const hostLine = raw.slice(lineStart, lineEnd);
+      const pipeCountOnLine = (hostLine.match(/\|/g) || []).length;
+      const isTableLikeQuote = c.quote.includes('|') && (hostLine.trim().startsWith('|') || pipeCountOnLine >= 2);
+      const isMultiLine = c.quote.includes('\n');
+
+      if (isMultiLine || isTableLikeQuote) {
+        deferredRowRisks.push(c);
+        return;
       }
+
+      raw = raw.slice(0, idx) + c._token + raw.slice(idx + c.quote.length);
+      tokenMap.set(c._token, c);
     });
 
-    // 转义 HTML 后做轻量 Markdown 块级渲染
+    // 块级 GFM-lite 渲染
     const lines = raw.split(/\r?\n/);
     const out = [];
-    let listOpen = false;
-    let paraBuf = [];
+    let i = 0;
 
-    const flushPara = () => {
-      if (paraBuf.length === 0) return;
-      const joined = paraBuf.map((l) => renderInlineMd(escapeHtml(l))).join('<br />');
-      out.push(`<p>${joined}</p>`);
-      paraBuf = [];
-    };
+    const selectedSet = new Set(prog.risks || []);
 
-    const closeList = () => {
-      if (listOpen) {
-        out.push('</ul>');
-        listOpen = false;
-      }
-    };
-
-    lines.forEach((line) => {
+    while (i < lines.length) {
+      const line = lines[i];
       const trimmed = line.trim();
+
       if (!trimmed) {
-        flushPara();
-        closeList();
-        return;
+        i++;
+        continue;
       }
-      if (/^---+$/.test(trimmed)) {
-        flushPara();
-        closeList();
-        out.push('<hr />');
-        return;
-      }
-      const hMatch = trimmed.match(/^#{1,4}\s+(.*)$/);
-      if (hMatch) {
-        flushPara();
-        closeList();
-        out.push(`<h3>${renderInlineMd(escapeHtml(hMatch[1]))}</h3>`);
-        return;
-      }
-      const liMatch = line.match(/^(\s*)[-*]\s+(.*)$/);
-      if (liMatch) {
-        flushPara();
-        if (!listOpen) {
-          out.push('<ul>');
-          listOpen = true;
+
+      // 1. 围栏代码块
+      const fenceMatch = trimmed.match(/^```([A-Za-z0-9_+-]*)\s*$/);
+      if (fenceMatch) {
+        const lang = fenceMatch[1];
+        const codeLines = [];
+        i++;
+        while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+          codeLines.push(lines[i]);
+          i++;
         }
-        const indentStyle = liMatch[1].length >= 2 ? ' style="margin-left:18px;list-style-type:circle;"' : '';
-        out.push(`<li${indentStyle}>${renderInlineMd(escapeHtml(liMatch[2]))}</li>`);
-        return;
+        if (i < lines.length) i++;
+        const langAttr = lang ? ` class="language-${escapeHtml(lang)}"` : '';
+        out.push(`<pre class="md-codeblock"><code${langAttr}>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+        continue;
       }
-      closeList();
-      paraBuf.push(line);
-    });
-    flushPara();
-    closeList();
+
+      // 2. GFM 表格
+      if (line.includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
+        const headerCells = splitTableRow(line);
+        const aligns = parseTableAlignments(lines[i + 1]);
+        const colCount = Math.max(headerCells.length, aligns.length);
+        i += 2;
+        const bodyRows = [];
+        while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+          bodyRows.push(splitTableRow(lines[i]));
+          i++;
+        }
+        const ths = Array.from({ length: colCount }, (_, colIdx) => {
+          const align = aligns[colIdx] || 'left';
+          return `<th style="text-align:${align};">${renderMdText(headerCells[colIdx] || '')}</th>`;
+        }).join('');
+
+        const trs = bodyRows
+          .map((rowCells) => {
+            const tds = Array.from({ length: colCount }, (_, colIdx) => {
+              const align = aligns[colIdx] || 'left';
+              return `<td style="text-align:${align};">${renderMdText(rowCells[colIdx] || '')}</td>`;
+            }).join('');
+
+            let trAttrs = '';
+            if (deferredRowRisks.length > 0) {
+              const rowNorm = rowCells.map((c) => normalizeCompareText(c)).join(' ').replace(/\s+/g, ' ').trim();
+              const hitRisk = deferredRowRisks.find((rc) => {
+                const rcNorm = normalizeCompareText(rc.quote);
+                return rcNorm.length >= 6 && rowNorm.includes(rcNorm);
+              });
+              if (hitRisk) {
+                const st = riskStateClass(hitRisk, prog, selectedSet);
+                const cls = st ? `risk-row-mark ${st}` : 'risk-row-mark';
+                trAttrs = ` class="${cls}" data-cid="${escapeHtml(hitRisk.id)}" title="${escapeHtml(riskTitleTip(hitRisk, prog))}"`;
+              }
+            }
+            return `<tr${trAttrs}>${tds}</tr>`;
+          })
+          .join('');
+
+        out.push(`<div class="md-table-wrap"><table class="md-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`);
+        continue;
+      }
+
+      // 3. 分隔线
+      if (/^(\s*[-*_]\s*){3,}$/.test(trimmed)) {
+        out.push('<hr />');
+        i++;
+        continue;
+      }
+
+      // 4. 标题
+      const hMatch = trimmed.match(/^(#{1,4})\s+(.*)$/);
+      if (hMatch) {
+        const level = hMatch[1].length;
+        const tag = level <= 2 ? 'h2' : level === 3 ? 'h3' : 'h4';
+        out.push(`<${tag}>${renderMdText(hMatch[2])}</${tag}>`);
+        i++;
+        continue;
+      }
+
+      // 5. 引用块
+      if (/^>\s?/.test(trimmed)) {
+        const qLines = [];
+        while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+          qLines.push(lines[i].trim().replace(/^>\s?/, ''));
+          i++;
+        }
+        out.push(`<blockquote class="md-quote">${qLines.map((l) => renderMdText(l)).join('<br />')}</blockquote>`);
+        continue;
+      }
+
+      // 6. 无序列表
+      if (/^(\s*)[-*+]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length) {
+          const m = lines[i].match(/^(\s*)[-*+]\s+(.*)$/);
+          if (!m) break;
+          const indentStyle = m[1].length >= 2 ? ' class="md-li-nested"' : '';
+          items.push(`<li${indentStyle}>${renderMdText(m[2])}</li>`);
+          i++;
+        }
+        out.push(`<ul>${items.join('')}</ul>`);
+        continue;
+      }
+
+      // 7. 有序列表
+      if (/^(\s*)\d+\.\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length) {
+          const m = lines[i].match(/^(\s*)\d+\.\s+(.*)$/);
+          if (!m) break;
+          const indentStyle = m[1].length >= 2 ? ' class="md-li-nested"' : '';
+          items.push(`<li${indentStyle}>${renderMdText(m[2])}</li>`);
+          i++;
+        }
+        out.push(`<ol>${items.join('')}</ol>`);
+        continue;
+      }
+
+      // 8. 普通段落（遇到代码块、表格、标题、引用、列表、分隔线或空行即停止）
+      const paraLines = [];
+      while (i < lines.length) {
+        const cur = lines[i];
+        const ct = cur.trim();
+        if (!ct) break;
+        if (/^```/.test(ct)) break;
+        if (cur.includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) break;
+        if (/^(\s*[-*_]\s*){3,}$/.test(ct)) break;
+        if (/^(#{1,4})\s+/.test(ct)) break;
+        if (/^>\s?/.test(ct)) break;
+        if (/^(\s*)[-*+]\s+/.test(cur)) break;
+        if (/^(\s*)\d+\.\s+/.test(cur)) break;
+        paraLines.push(cur);
+        i++;
+      }
+      if (paraLines.length > 0) {
+        out.push(`<p>${paraLines.map((l) => renderMdText(l)).join('<br />')}</p>`);
+      }
+    }
 
     let html = out.join('\n');
 
     // 最后还原可点击的 <mark class="risk-quote">
-    const selectedSet = new Set(prog.risks || []);
     tokenMap.forEach((cand, token) => {
-      const cls = ['risk-quote'];
-      if (prog.objectiveSubmitted) {
-        const picked = selectedSet.has(cand.id);
-        if (picked && cand.isRisk) cls.push('hit');
-        else if (!picked && cand.isRisk) cls.push('missed');
-        else if (picked && !cand.isRisk) cls.push('false-pos');
-      } else if (selectedSet.has(cand.id)) {
-        cls.push('selected');
-      }
-      const titleTip = prog.objectiveSubmitted
-        ? `${cand.label || ''}：${cand.reason || ''}`
-        : '点击勾选/取消风险句';
-      const inner = renderInlineMd(escapeHtml(cand.quote));
-      const markHtml = `<mark class="${cls.join(' ')}" data-cid="${escapeHtml(cand.id)}" title="${escapeHtml(titleTip)}">${inner}</mark>`;
+      const st = riskStateClass(cand, prog, selectedSet);
+      const cls = st ? `risk-quote ${st}` : 'risk-quote';
+      const inner = renderMdText(cand.quote);
+      const markHtml = `<mark class="${cls}" data-cid="${escapeHtml(cand.id)}" title="${escapeHtml(riskTitleTip(cand, prog))}">${inner}</mark>`;
       html = html.split(token).join(markHtml);
     });
 
@@ -649,24 +853,37 @@
     return h;
   }
 
+  function elementCompareText(node) {
+    if (node.tagName === 'TR') {
+      return Array.from(node.children)
+        .map((c) => normalizeCompareText(c.textContent))
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+    return normalizeCompareText(node.textContent);
+  }
+
   function locateEvidenceInReport(quote) {
     const container = el('reportBody');
     if (!container || !quote) return;
-    const clean = stripMdMarkers(quote);
-    if (!clean) return;
+    const norm = normalizeCompareText(quote);
+    if (!norm) return;
+    const probe = norm.slice(0, Math.min(24, norm.length));
 
-    // 优先匹配 risk-quote mark
-    const marks = Array.from(container.querySelectorAll('mark.risk-quote'));
-    const markHit = marks.find((m) => stripMdMarkers(m.textContent).includes(clean.slice(0, Math.min(20, clean.length))));
+    // 优先匹配 risk-quote mark 或表格风险行
+    const marks = Array.from(container.querySelectorAll('mark.risk-quote, tr.risk-row-mark'));
+    const markHit = marks.find((m) => elementCompareText(m).includes(probe));
     if (markHit) {
       flashElement(markHit);
       return;
     }
 
-    // 退化匹配最小块级元素
-    const blocks = Array.from(container.querySelectorAll('li, p, h3'));
-    const probe = clean.slice(0, Math.min(24, clean.length));
-    const hit = blocks.find((b) => b.textContent.includes(clean)) || blocks.find((b) => b.textContent.includes(probe));
+    // 退化匹配最小块级元素（兼容表格单元格/行、引用块、列表项、段落、标题）
+    const blocks = Array.from(container.querySelectorAll('td, th, tr, li, blockquote, p, h2, h3, h4, pre'));
+    const hit =
+      blocks.find((b) => elementCompareText(b).includes(norm)) ||
+      blocks.find((b) => elementCompareText(b).includes(probe));
     if (hit) {
       flashElement(hit);
     } else {
@@ -740,7 +957,7 @@
             return `
               <label class="${cls.join(' ')}">
                 <input type="radio" name="single_${escapeHtml(q.id)}" value="${escapeHtml(o.key)}" ${picked === o.key ? 'checked' : ''} ${prog.objectiveSubmitted ? 'disabled' : ''} data-qtype="single" data-qid="${escapeHtml(q.id)}" />
-                <span><strong>${escapeHtml(o.key)}.</strong> ${escapeHtml(o.text)}</span>
+                <span><strong>${escapeHtml(o.key)}.</strong> ${renderMdText(o.text)}</span>
               </label>
             `;
           })
@@ -748,7 +965,7 @@
         const explain = prog.objectiveSubmitted
           ? `
             <div class="q-explain ${isCorrect ? 'correct' : 'wrong'}">
-              <div><strong>${isCorrect ? '回答正确' : `回答有误（正确答案：${escapeHtml(q.answer)}）`}</strong> · ${escapeHtml(q.explanation || '')}</div>
+              <div><strong>${isCorrect ? '回答正确' : `回答有误（正确答案：${escapeHtml(q.answer)}）`}</strong> · ${renderMdText(q.explanation || '')}</div>
               ${q.evidenceQuote ? `<button class="locate-btn" type="button" data-locate="${escapeHtml(q.evidenceQuote)}">定位原文证据${q._quoteVerified === false ? '（未核实）' : ''}</button>` : ''}
             </div>
           `
@@ -756,7 +973,7 @@
         return `
           <div class="q-card">
             ${q.trapType ? `<span class="trap-chip">考点：${escapeHtml(q.trapType)}</span>` : ''}
-            <p class="q-prompt">${idx + 1}. ${escapeHtml(q.prompt)}</p>
+            <p class="q-prompt">${idx + 1}. ${renderMdText(q.prompt)}</p>
             <div class="opt-list">${opts}</div>
             ${explain}
           </div>
@@ -780,7 +997,7 @@
             return `
               <label class="${cls.join(' ')}">
                 <input type="checkbox" value="${escapeHtml(o.key)}" ${pickedSet.has(o.key) ? 'checked' : ''} ${prog.objectiveSubmitted ? 'disabled' : ''} data-qtype="multi" data-qid="${escapeHtml(q.id)}" />
-                <span><strong>${escapeHtml(o.key)}.</strong> ${escapeHtml(o.text)}</span>
+                <span><strong>${escapeHtml(o.key)}.</strong> ${renderMdText(o.text)}</span>
               </label>
             `;
           })
@@ -789,7 +1006,7 @@
         const explain = prog.objectiveSubmitted
           ? `
             <div class="q-explain ${fullRight ? 'correct' : 'wrong'}">
-              <div><strong>正确答案：${escapeHtml((q.answers || []).join('、'))}</strong> · ${escapeHtml(q.explanation || '')}</div>
+              <div><strong>正确答案：${escapeHtml((q.answers || []).join('、'))}</strong> · ${renderMdText(q.explanation || '')}</div>
               ${q.evidenceQuote ? `<button class="locate-btn" type="button" data-locate="${escapeHtml(q.evidenceQuote)}">定位原文证据${q._quoteVerified === false ? '（未核实）' : ''}</button>` : ''}
             </div>
           `
@@ -797,7 +1014,7 @@
         return `
           <div class="q-card">
             ${q.trapType ? `<span class="trap-chip">考点：${escapeHtml(q.trapType)}</span>` : ''}
-            <p class="q-prompt">${idx + 1}. ${escapeHtml(q.prompt)}</p>
+            <p class="q-prompt">${idx + 1}. ${renderMdText(q.prompt)}</p>
             <div class="opt-list">${opts}</div>
             ${explain}
           </div>
@@ -807,7 +1024,7 @@
 
     // 风险句划线
     const rh = exam.riskHighlight || { score: 10, prompt: '', candidates: [] };
-    el('riskPrompt').textContent = rh.prompt || '';
+    el('riskPrompt').innerHTML = renderMdText(rh.prompt || '');
     const riskPicked = new Set(prog.risks || []);
     el('riskSelectedCount').textContent = String(riskPicked.size);
     el('clearRisksBtn').disabled = Boolean(prog.objectiveSubmitted);
@@ -838,11 +1055,11 @@
             <div class="risk-item-head">
               <input type="checkbox" ${picked ? 'checked' : ''} ${prog.objectiveSubmitted ? 'disabled' : ''} data-risk-check="${escapeHtml(c.id)}" />
               <div class="risk-item-quote">
-                ${badge ? `<strong>${escapeHtml(badge)}</strong> ` : ''}「${escapeHtml(stripMdMarkers(c.quote))}」
+                ${badge ? `<strong>${escapeHtml(badge)}</strong> ` : ''}「${renderMdText(c.quote)}」
               </div>
               <button class="locate-btn" style="margin-top:0;flex-shrink:0;" type="button" data-locate="${escapeHtml(c.quote)}">定位</button>
             </div>
-            ${prog.objectiveSubmitted ? `<div class="risk-item-note"><strong>${escapeHtml(c.label || '')}</strong>：${escapeHtml(c.reason || '')}</div>` : ''}
+            ${prog.objectiveSubmitted ? `<div class="risk-item-note"><strong>${escapeHtml(c.label || '')}</strong>：${renderMdText(c.reason || '')}</div>` : ''}
           </div>
         `;
       })
@@ -856,14 +1073,14 @@
 
     // 简答
     const sa = exam.shortAnswer || { score: 10, prompt: '', rubric: [], referenceAnswer: '' };
-    el('shortPrompt').textContent = sa.prompt || '';
+    el('shortPrompt').innerHTML = renderMdText(sa.prompt || '');
     el('shortAnswerInput').value = prog.shortAnswerText || '';
     renderShortFeedback(exam, prog);
     renderShortRef(exam, prog);
 
     // Prompt 写作
     const pw = exam.promptWriting || { score: 60, maxChars: 200, prompt: '', dimensions: [], referencePrompt: '' };
-    el('promptWritingPrompt').textContent = pw.prompt || '';
+    el('promptWritingPrompt').innerHTML = renderMdText(pw.prompt || '');
     el('promptMaxChars').textContent = String(pw.maxChars || 200);
     el('promptWritingInput').value = prog.promptText || '';
     updatePromptCharCount(exam);
@@ -937,7 +1154,7 @@
       .map(
         (r) => `
           <div class="rubric-row">
-            <div><strong>${escapeHtml(r.point)}</strong>：${escapeHtml(r.comment || '')}</div>
+            <div><strong>${escapeHtml(r.point)}</strong>：${renderMdText(r.comment || '')}</div>
             <span style="white-space:nowrap;font-weight:700;color:var(--accent-dark);">${escapeHtml(r.score)} / ${escapeHtml(r.maxScore)}</span>
           </div>
         `
@@ -964,7 +1181,7 @@
       .map(
         (r) => `
           <div class="rubric-row">
-            <div><strong>${escapeHtml(r.point)}</strong>：${escapeHtml(r.criteria)}</div>
+            <div><strong>${escapeHtml(r.point)}</strong>：${renderMdText(r.criteria)}</div>
             <span style="white-space:nowrap;font-weight:700;">${escapeHtml(r.maxScore)} 分</span>
           </div>
         `
@@ -997,7 +1214,7 @@
       .map(
         (d) => `
           <div class="rubric-row">
-            <div><strong>${escapeHtml(d.name)}</strong>：${escapeHtml(d.comment || '')}</div>
+            <div><strong>${escapeHtml(d.name)}</strong>：${renderMdText(d.comment || '')}</div>
             <span style="white-space:nowrap;font-weight:700;color:var(--accent-dark);">${escapeHtml(d.score)} / ${escapeHtml(d.maxScore)}</span>
           </div>
         `
@@ -1046,7 +1263,7 @@
       .map(
         (d) => `
           <div class="rubric-row">
-            <div><strong>${escapeHtml(d.name)}</strong>：${escapeHtml(d.criteria)}</div>
+            <div><strong>${escapeHtml(d.name)}</strong>：${renderMdText(d.criteria)}</div>
             <span style="white-space:nowrap;font-weight:700;">${escapeHtml(d.maxScore)} 分</span>
           </div>
         `
@@ -1081,9 +1298,9 @@
     prog.risks = Array.from(set);
     persistProgress();
 
-    // 同步左栏 mark 与右栏卡片样式
+    // 同步左栏 mark / 表格风险行 与右栏卡片样式
     el('riskSelectedCount').textContent = String(prog.risks.length);
-    document.querySelectorAll(`mark.risk-quote[data-cid="${cssEsc(cid)}"]`).forEach((m) => {
+    document.querySelectorAll(`mark.risk-quote[data-cid="${cssEsc(cid)}"], tr.risk-row-mark[data-cid="${cssEsc(cid)}"]`).forEach((m) => {
       m.classList.toggle('selected', set.has(cid));
     });
     const item = document.querySelector(`.risk-item[data-risk-id="${cssEsc(cid)}"]`);
@@ -1551,9 +1768,10 @@
       renderCurrentExam();
     });
 
-    // 左栏点击风险句
+    // 左栏点击风险句或表格风险行（点击外链不误触勾选）
     el('reportBody').addEventListener('click', (e) => {
-      const mark = e.target.closest('mark.risk-quote');
+      if (e.target.closest('a.md-link')) return;
+      const mark = e.target.closest('mark.risk-quote, tr.risk-row-mark');
       if (!mark) return;
       toggleRiskCandidate(mark.dataset.cid);
     });

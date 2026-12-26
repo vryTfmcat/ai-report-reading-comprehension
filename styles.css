@@ -528,38 +528,201 @@ code {
   border-radius: 2px;
 }
 
-/* 报告正文 */
+/* 报告正文（贴近 Agent 原生排版） */
 .report-body {
   font-size: 13.8px;
   line-height: 1.72;
   color: #1f2937;
 }
 
-.report-body h3 {
-  margin: 16px 0 6px;
-  font-size: 14.5px;
+.report-body h2 {
+  margin: 18px 0 8px;
+  font-size: 15.5px;
+  font-weight: 700;
   color: #0f172a;
-  border-left: 3px solid var(--accent);
-  padding-left: 8px;
+}
+
+.report-body h3 {
+  margin: 16px 0 7px;
+  font-size: 14.5px;
+  font-weight: 650;
+  color: #0f172a;
+}
+
+.report-body h4 {
+  margin: 12px 0 6px;
+  font-size: 13.8px;
+  font-weight: 650;
+  color: #1e293b;
 }
 
 .report-body p {
   margin: 8px 0;
 }
 
-.report-body ul {
-  margin: 6px 0 8px 0;
-  padding-left: 20px;
+.report-body ul,
+.report-body ol {
+  margin: 6px 0 10px 0;
+  padding-left: 22px;
 }
 
 .report-body li {
   margin: 4px 0;
 }
 
+.report-body li.md-li-nested {
+  margin-left: 18px;
+  list-style-type: circle;
+}
+
 .report-body hr {
   border: 0;
-  border-top: 1px dashed var(--border-strong);
-  margin: 14px 0;
+  border-top: 1px solid var(--border);
+  margin: 16px 0;
+}
+
+/* 行内文件标签与链接 */
+.md-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #2563eb;
+  background: #eff6ff;
+  border: 1px solid #dbeafe;
+  border-radius: 5px;
+  padding: 0 6px;
+  font-size: 0.94em;
+  line-height: 1.55;
+  vertical-align: baseline;
+  cursor: help;
+  word-break: break-all;
+}
+
+.md-file-chip:hover {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.md-file-icon {
+  font-size: 0.85em;
+  line-height: 1;
+}
+
+.md-file-icon.md-icon-md {
+  font-weight: 800;
+  font-size: 0.78em;
+  letter-spacing: -0.02em;
+  color: #1d4ed8;
+}
+
+.md-link {
+  color: #2563eb;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(37, 99, 235, 0.35);
+}
+
+.md-link:hover {
+  color: #1d4ed8;
+  border-bottom-color: #1d4ed8;
+}
+
+/* GFM 表格 */
+.md-table-wrap {
+  margin: 10px 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-x: auto;
+  background: #fff;
+}
+
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.8px;
+  line-height: 1.5;
+}
+
+.md-table thead th {
+  background: #f3f5f8;
+  color: #334155;
+  font-weight: 600;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.md-table tbody td {
+  padding: 8px 11px;
+  border-bottom: 1px solid #edf1f5;
+  color: #1f2937;
+  vertical-align: top;
+}
+
+.md-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.md-table tbody tr:hover td {
+  background: #f8fafc;
+}
+
+.md-table tr.risk-row-mark {
+  cursor: pointer;
+}
+
+.md-table tr.risk-row-mark td {
+  background: rgba(254, 249, 195, 0.45);
+}
+
+.md-table tr.risk-row-mark td:first-child {
+  box-shadow: inset 3px 0 0 #d97706;
+}
+
+.md-table tr.risk-row-mark.selected td {
+  background: #fde68a;
+}
+
+.md-table tr.risk-row-mark.hit td {
+  background: #dcfce7;
+}
+
+.md-table tr.risk-row-mark.missed td {
+  background: #ffedd5;
+}
+
+.md-table tr.risk-row-mark.false-pos td {
+  background: #fee2e2;
+  text-decoration: line-through;
+}
+
+/* 代码块与引用块 */
+.md-codeblock {
+  margin: 10px 0 12px;
+  padding: 11px 13px;
+  background: #f1f5f9;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.4px;
+  line-height: 1.55;
+  color: #0f172a;
+}
+
+.md-codeblock code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+}
+
+.md-quote {
+  margin: 10px 0;
+  padding: 7px 12px;
+  border-left: 3px solid #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  border-radius: 0 6px 6px 0;
 }
 
 mark.risk-quote {
