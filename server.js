@@ -35,6 +35,7 @@ const STATIC_WHITELIST = new Map([
   ['/examples.js', { file: 'examples.js', type: 'application/javascript; charset=utf-8' }],
   ['/prompts.js', { file: 'prompts.js', type: 'application/javascript; charset=utf-8' }],
   ['/app.js', { file: 'app.js', type: 'application/javascript; charset=utf-8' }],
+  ['/share.js', { file: 'share.js', type: 'application/javascript; charset=utf-8' }],
   ['/README.md', { file: 'README.md', type: 'text/markdown; charset=utf-8' }]
 ]);
 

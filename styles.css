@@ -725,6 +725,66 @@ code {
   border-radius: 0 6px 6px 0;
 }
 
+/* 自动折叠的 Agent 执行/思考过程 */
+.agent-trace-box {
+  margin: 6px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+.agent-trace-summary {
+  padding: 7px 11px;
+  font-size: 12.2px;
+  color: #475569;
+  cursor: pointer;
+  user-select: none;
+  font-weight: 600;
+  line-height: 1.45;
+  list-style-position: inside;
+}
+
+.agent-trace-summary:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.trace-err-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fca5a5;
+}
+
+.agent-trace-list {
+  border-top: 1px solid var(--border);
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  background: #ffffff;
+}
+
+.agent-trace-line {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.8px;
+  line-height: 1.5;
+  color: #475569;
+  padding: 2px 6px;
+  border-radius: 4px;
+  word-break: break-word;
+}
+
+.agent-trace-line.trace-err {
+  background: #fef2f2;
+  color: #991b1b;
+}
+
 mark.risk-quote {
   background: rgba(254, 249, 195, 0.55);
   border-bottom: 2px dashed #d97706;
@@ -1486,4 +1546,79 @@ mark.risk-quote.false-pos {
   background: var(--accent-soft);
   border-color: #bfdbfe;
   color: #1e40af;
+}
+
+/* 分享图片弹窗 */
+.modal-panel.modal-wide {
+  width: min(760px, 100%);
+}
+
+.share-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.share-radio-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.share-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 12.8px;
+  font-weight: 600;
+  background: var(--surface);
+}
+
+.share-pill:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
+
+.share-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.share-meta-row {
+  margin-bottom: 6px;
+}
+
+.share-preview-wrap {
+  background: #e2e8f0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  max-height: 54vh;
+  overflow-y: auto;
+  text-align: center;
+}
+
+.share-preview-img {
+  width: 100%;
+  max-width: 680px;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.14);
+  background: #fff;
+}
+
+.modal-foot.share-foot {
+  gap: 8px;
 }

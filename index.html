@@ -76,6 +76,7 @@
         <div class="exam-toolbar-right">
           <div class="score-summary" id="scoreSummary">总分 <strong>0</strong> / 100</div>
           <span class="timer-chip" id="timerChip" title="点击暂停/继续计时">00:00</span>
+          <button class="btn btn-secondary btn-sm" id="shareExamBtn">导出图片</button>
           <button class="btn btn-ghost btn-sm" id="exportExamBtn">导出 JSON</button>
           <button class="btn btn-ghost btn-sm" id="resetExamBtn">重做本卷</button>
         </div>
@@ -439,10 +440,49 @@
     </div>
   </div>
 
+  <!-- 分享图片弹窗 -->
+  <div class="modal-backdrop hidden" id="shareModal" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+    <div class="modal-panel modal-wide">
+      <div class="modal-head">
+        <h3 id="shareTitle">导出试卷为分享图片（PNG）</h3>
+        <button class="btn btn-ghost btn-sm" id="closeShareBtn">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="share-controls">
+          <div class="share-radio-row">
+            <label class="share-pill">
+              <input type="radio" name="shareMode" value="blank" checked />
+              <span>空白考卷（发给别人做）</span>
+            </label>
+            <label class="share-pill">
+              <input type="radio" name="shareMode" value="result" />
+              <span>成绩单与解析（晒分 / 复盘）</span>
+            </label>
+          </div>
+          <label class="share-check">
+            <input type="checkbox" id="shareIncludeReport" checked />
+            <span>包含阅读材料原文（自动折叠工具过程日志、渲染表格与安全文件标签）</span>
+          </label>
+        </div>
+        <div class="share-meta-row">
+          <span class="muted small" id="shareImageMeta">正在生成预览…</span>
+        </div>
+        <div class="share-preview-wrap" id="sharePreviewWrap">
+          <img id="sharePreviewImg" class="share-preview-img" alt="试卷分享图预览" />
+        </div>
+      </div>
+      <div class="modal-foot share-foot">
+        <button class="btn btn-secondary" id="copyShareImgBtn">复制图片</button>
+        <button class="btn btn-primary" id="downloadShareImgBtn">下载 PNG 图片</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast hidden" id="toast"></div>
 
   <script src="examples.js"></script>
   <script src="prompts.js"></script>
+  <script src="share.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

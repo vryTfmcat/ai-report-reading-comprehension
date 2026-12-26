@@ -589,6 +589,74 @@
   }
 
   /* ================= 报告安全渲染与高亮（GFM-lite） ================= */
+  function classifyAgentTraceLine(line) {
+    const t = String(line || '').trim();
+    if (!t) return null;
+    if (t.length > 180 && t.includes('。')) return null;
+
+    let category = null;
+    if (/^(?:Worked|Thought|Thinking)\s+for\s+\S+/i.test(t) || /^Timed\s+\d+(?:\.\d+)?\s*(?:ms|s|m|h)\b/i.test(t)) {
+      category = 'Meta';
+    } else if (/^(?:A?nalyzed|Viewed|Searched|Listed|Explored)\s+\S+/i.test(t)) {
+      category = 'Analyzed';
+    } else if (/^Ran\s+\S+/i.test(t)) {
+      category = 'Ran';
+    } else if (/^Created\s+\S+/i.test(t)) {
+      category = 'Created';
+    } else if (/^Edited\s+\S+/i.test(t)) {
+      category = 'Edited';
+    } else if (/^Deleted\s+\S+/i.test(t)) {
+      category = 'Deleted';
+    } else if (/^(?:Used tool:|Called tool:|Tool call:|Invoked)\s*\S+/i.test(t)) {
+      category = 'Tool';
+    } else if (/^(?:思考过程|执行过程|已分析|已读取|已运行|已创建|已编辑|调用工具)[:：\s]+\S+/.test(t)) {
+      category = 'Trace';
+    }
+
+    if (!category) return null;
+    return {
+      category,
+      isError: /Exited with code\s+[1-9]\d*/i.test(t)
+    };
+  }
+
+  function scanTraceBlock(lines, startIdx) {
+    const items = [];
+    let j = startIdx;
+    let lastTraceEnd = startIdx;
+    while (j < lines.length) {
+      const cur = lines[j];
+      if (!cur.trim()) {
+        j++;
+        continue;
+      }
+      const cls = classifyAgentTraceLine(cur);
+      if (!cls) break;
+      items.push({ line: cur.trim(), category: cls.category, isError: cls.isError });
+      j++;
+      lastTraceEnd = j;
+    }
+    return { items, nextIndex: lastTraceEnd };
+  }
+
+  function formatTraceSummary(items) {
+    const counts = new Map();
+    let errorCount = 0;
+    items.forEach((it) => {
+      counts.set(it.category, (counts.get(it.category) || 0) + 1);
+      if (it.isError) errorCount++;
+    });
+    const order = ['Analyzed', 'Ran', 'Edited', 'Created', 'Deleted', 'Tool', 'Meta', 'Trace'];
+    const parts = order
+      .filter((k) => counts.has(k))
+      .map((k) => `${k} ${counts.get(k)}`);
+    const detail = parts.length > 0 ? `：${parts.join(' · ')}` : '';
+    const errPill = errorCount > 0
+      ? ` <span class="trace-err-pill">含 ${errorCount} 次失败退出</span>`
+      : '';
+    return `执行/思考过程（${items.length} 条${escapeHtml(detail)}）${errPill}`;
+  }
+
   function isTableSeparatorLine(line) {
     return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
   }
@@ -809,7 +877,25 @@
         continue;
       }
 
-      // 8. 普通段落（遇到代码块、表格、标题、引用、列表、分隔线或空行即停止）
+      // 7.5 连续 Agent 执行/思考过程（≥2 条自动折叠为默认收起的 <details>）
+      if (classifyAgentTraceLine(line)) {
+        const trace = scanTraceBlock(lines, i);
+        if (trace.items.length >= 2) {
+          const rowsHtml = trace.items
+            .map((it) => {
+              const cls = it.isError ? 'agent-trace-line trace-err' : 'agent-trace-line';
+              return `<div class="${cls}">${renderMdText(it.line)}</div>`;
+            })
+            .join('');
+          out.push(
+            `<details class="agent-trace-box"><summary class="agent-trace-summary">${formatTraceSummary(trace.items)}</summary><div class="agent-trace-list">${rowsHtml}</div></details>`
+          );
+          i = trace.nextIndex;
+          continue;
+        }
+      }
+
+      // 8. 普通段落（遇到代码块、表格、标题、引用、列表、分隔线、Trace块或空行即停止）
       const paraLines = [];
       while (i < lines.length) {
         const cur = lines[i];
@@ -822,6 +908,7 @@
         if (/^>\s?/.test(ct)) break;
         if (/^(\s*)[-*+]\s+/.test(cur)) break;
         if (/^(\s*)\d+\.\s+/.test(cur)) break;
+        if (paraLines.length > 0 && classifyAgentTraceLine(cur) && scanTraceBlock(lines, i).items.length >= 2) break;
         paraLines.push(cur);
         i++;
       }
@@ -879,8 +966,8 @@
       return;
     }
 
-    // 退化匹配最小块级元素（兼容表格单元格/行、引用块、列表项、段落、标题）
-    const blocks = Array.from(container.querySelectorAll('td, th, tr, li, blockquote, p, h2, h3, h4, pre'));
+    // 退化匹配最小块级元素（兼容表格单元格/行、引用块、列表项、折叠过程行、段落、标题）
+    const blocks = Array.from(container.querySelectorAll('td, th, tr, li, blockquote, .agent-trace-line, p, h2, h3, h4, pre'));
     const hit =
       blocks.find((b) => elementCompareText(b).includes(norm)) ||
       blocks.find((b) => elementCompareText(b).includes(probe));
@@ -892,6 +979,13 @@
   }
 
   function flashElement(node) {
+    let cur = node.parentElement;
+    while (cur && cur !== document.body) {
+      if (cur.tagName === 'DETAILS' && !cur.open) {
+        cur.open = true;
+      }
+      cur = cur.parentElement;
+    }
     node.scrollIntoView({ behavior: 'smooth', block: 'center' });
     node.classList.remove('evidence-flash');
     void node.offsetWidth;
@@ -1929,6 +2023,70 @@
     el('generateExamBtn').addEventListener('click', handleGenerateExam);
     el('cancelGenerateBtn').addEventListener('click', () => {
       if (state.genAbortController) state.genAbortController.abort();
+    });
+
+    // 导出分享图片弹窗
+    let lastShareCanvas = null;
+    const renderSharePreview = () => {
+      const exam = getExamById(state.currentExamId);
+      if (!exam || !window.AIExamShare) return;
+      const prog = getExamProgress(exam.id);
+      const scores = computeScores(exam, prog);
+      const checked = document.querySelector('input[name="shareMode"]:checked');
+      const mode = checked ? checked.value : 'blank';
+      const includeReport = el('shareIncludeReport').checked;
+      try {
+        const res = window.AIExamShare.renderExamShareCanvas(exam, prog, scores, { mode, includeReport });
+        lastShareCanvas = res.canvas;
+        el('sharePreviewImg').src = res.canvas.toDataURL('image/png');
+        el('shareImageMeta').textContent =
+          `图片尺寸：${res.width} × ${res.height} px（${res.dpr}x 高清）${res.truncated ? ' · 报告超长已自动截断至安全画布上限' : ''}`;
+      } catch (e) {
+        lastShareCanvas = null;
+        el('shareImageMeta').textContent = `渲染失败：${e.message}`;
+      }
+    };
+
+    el('shareExamBtn').addEventListener('click', () => {
+      const exam = getExamById(state.currentExamId);
+      if (!exam) return;
+      const prog = getExamProgress(exam.id);
+      const hasResult = Boolean(prog.objectiveSubmitted || prog.shortGrade || prog.promptGrade || prog.selfShortScore != null || prog.selfPromptScore != null);
+      const defaultMode = hasResult ? 'result' : 'blank';
+      document.querySelectorAll('input[name="shareMode"]').forEach((r) => {
+        r.checked = r.value === defaultMode;
+      });
+      el('shareModal').classList.remove('hidden');
+      setTimeout(renderSharePreview, 20);
+    });
+    el('closeShareBtn').addEventListener('click', () => el('shareModal').classList.add('hidden'));
+    el('shareModal').addEventListener('click', (e) => {
+      if (e.target === el('shareModal')) el('shareModal').classList.add('hidden');
+    });
+    document.querySelectorAll('input[name="shareMode"]').forEach((r) => {
+      r.addEventListener('change', renderSharePreview);
+    });
+    el('shareIncludeReport').addEventListener('change', renderSharePreview);
+    el('downloadShareImgBtn').addEventListener('click', async () => {
+      const exam = getExamById(state.currentExamId);
+      if (!lastShareCanvas || !exam) return;
+      const checked = document.querySelector('input[name="shareMode"]:checked');
+      const suffix = checked && checked.value === 'result' ? '成绩单' : '试卷';
+      try {
+        await window.AIExamShare.downloadCanvasPng(lastShareCanvas, `${exam.id}-${suffix}.png`);
+        showToast('已下载分享图片 PNG');
+      } catch (e) {
+        showToast(`下载失败：${e.message}`, 4000);
+      }
+    });
+    el('copyShareImgBtn').addEventListener('click', async () => {
+      if (!lastShareCanvas) return;
+      try {
+        await window.AIExamShare.copyCanvasPng(lastShareCanvas);
+        showToast('已复制图片到剪贴板，可直接粘贴发送');
+      } catch (e) {
+        showToast(e.message, 4200);
+      }
     });
   }
 
